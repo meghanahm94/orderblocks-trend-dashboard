@@ -1,0 +1,4 @@
+telegram_config.json
+alert_state.json
+*.log
+__pycache__/

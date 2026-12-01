@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orderblocks Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header>
+    <h1>Orderblocks <span class="dim">/ trend dashboard</span></h1>
+    <div class="meta">
+      <label class="chk"><input type="checkbox" id="onlyAligned"> aligned only</label>
+      <span id="updated">loading…</span>
+      <span class="sep">·</span>
+      <span id="countdown"></span>
+      <button id="refresh" type="button">Refresh now</button>
+    </div>
+  </header>
+
+  <main id="grid"><p class="dim">Contacting MT5…</p></main>
+
+  <footer class="dim">
+    <strong>ORIGINAL</strong> = period-234 semafor &nbsp;·&nbsp;
+    <strong>CURRENT</strong> = period-34/12 semafor.
+    H1 ORIGINAL is muted: it is context for how fragile the H1 CURRENT reading is, since a
+    counter-trend CURRENT needs only one candle to snap back.
+    &nbsp;·&nbsp; <span class="tag ok">ADR COMPLETE</span> price has travelled a full ADR from today's open
+    &nbsp;·&nbsp; <span class="tag stale">stale</span> pivot predates the lookback window
+    &nbsp;·&nbsp; hover a trend cell for its PF1, breaker and confirmation bar.
+  </footer>
+
+<script>
+const REFRESH = {{ refresh }};
+let remaining = REFRESH, lastState = null;
+
+function pill(v, muted) {
+  const cls = v === 'BULLISH' ? 'bull' : (v === 'BEARISH' ? 'bear' : 'none');
+  return `<span class="pill ${cls}${muted ? ' muted' : ''}">${v ? v[0] + v.slice(1).toLowerCase() : '—'}</span>`;
+}
+
+function trendCell(d, key, muted) {
+  if (!d || d.error) return `<td class="err" title="${d ? d.error : ''}">—</td>`;
+  const tip = `PF1 ${d.pf1}\nbreaker ${d.breaker}\nconfirmed ${d.confirmed}\nlast bar ${d.last_bar} · close ${d.last_close}`;
+  const stale = (key === 'original' && d.stale) ? '<span class="tag stale">stale</span>' : '';
+  const counter = (key === 'current' && !d.aligned) ? '<span class="dot warn" title="counter-trend"></span>' : '';
+  const warn = (key === 'original' ? d.tie_original : d.tie_current) || [];
+  const tie = warn.length
+    ? `<span class="tag tie" title="${warn.join(' ').replace(/"/g, '&quot;')}">feed?</span>` : '';
+  return `<td title="${tip}">${pill(d[key], muted)}${stale}${tie}${counter}</td>`;
+}
+
+function watchCell(d) {
+  if (!d || d.error || !d.watching) return `<td class="dim small">—</td>`;
+  const w = d.watching;
+  const cls = w.would_become === 'BULLISH' ? 'bull' : 'bear';
+  return `<td class="small"><b>${w.level}</b>
+          <span class="dim">${w.needs} ${w.beyond}</span>
+          <span class="arrow ${cls}">${w.would_become === 'BULLISH' ? '▲' : '▼'}</span></td>`;
+}
+
+function adrCell(r) {
+  if (r.adr_pips === null || r.adr_pips === undefined) return `<td class="dim small">—</td>`;
+  const used = r.adr_used !== null && r.adr_used !== undefined ? r.adr_used : 0;
+  const pct = Math.min(used * 100, 100);
+  const badge = r.adr_complete ? '<span class="tag ok">ADR COMPLETE</span>' : '';
+  return `<td class="small adr">
+    <div class="adr-top"><b>${r.adr_pips}</b><span class="dim"> p</span> ${badge}</div>
+    <div class="bar"><i style="width:${pct}%" class="${r.adr_complete ? 'full' : ''}"></i></div>
+    <div class="dim tiny">moved ${r.day_move_pips ?? '—'} p (${(used * 100).toFixed(0)}%)</div>
+  </td>`;
+}
+
+function render(state) {
+  lastState = state;
+  document.getElementById('updated').textContent = 'updated ' + state.updated;
+  const onlyAligned = document.getElementById('onlyAligned').checked;
+
+  let html = `<table><thead><tr>
+      <th class="pair-col">Pair</th>
+      <th>ADR / today</th>
+      <th colspan="2" class="grp">H4</th>
+      <th colspan="2" class="grp">H1</th>
+      <th>H4 watching</th>
+      <th>H1 watching</th>
+    </tr><tr class="sub">
+      <th></th><th></th>
+      <th>Original</th><th>Current</th>
+      <th class="dim">Original</th><th>Current</th>
+      <th></th><th></th>
+    </tr></thead><tbody>`;
+
+  let group = null;
+  let shown = 0;
+  for (const r of state.rows) {
+    if (onlyAligned && !r.all_aligned) continue;
+    if (r.group !== group) {
+      group = r.group;
+      html += `<tr class="group"><td colspan="8">${group}</td></tr>`;
+    }
+    shown++;
+    const h4 = r.tf.H4, h1 = r.tf.H1;
+    html += `<tr class="${r.all_aligned ? 'aligned' : ''}">
+      <td class="pair-col"><b>${r.label}</b> <span class="dim tiny">${r.symbol}</span></td>
+      ${adrCell(r)}
+      ${trendCell(h4, 'original', false)}
+      ${trendCell(h4, 'current', false)}
+      ${trendCell(h1, 'original', true)}
+      ${trendCell(h1, 'current', false)}
+      ${watchCell(h4)}
+      ${watchCell(h1)}
+    </tr>`;
+  }
+  html += `</tbody></table>`;
+  if (!shown) html += `<p class="dim">No pairs currently aligned across all four readings.</p>`;
+  document.getElementById('grid').innerHTML = html;
+}
+
+async function load() {
+  try {
+    const res = await fetch('/api/state');
+    render(await res.json());
+  } catch (e) {
+    document.getElementById('updated').textContent = 'error: ' + e;
+  }
+  remaining = REFRESH;
+}
+
+document.getElementById('refresh').addEventListener('click', load);
+document.getElementById('onlyAligned').addEventListener('change', () => lastState && render(lastState));
+setInterval(() => {
+  remaining -= 1;
+  document.getElementById('countdown').textContent = 'refresh in ' + remaining + 's';
+  if (remaining <= 0) load();
+}, 1000);
+load();
+</script>
+</body>
+</html>
